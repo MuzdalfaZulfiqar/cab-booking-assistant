@@ -1,0 +1,23 @@
+
+{
+  "cabRates": [
+    {
+      "id": 1,
+      "type": "Mini",
+      "baseFare": 50,
+      "perKmRate": 20
+    },
+    {
+      "id": 2,
+      "type": "Sedan",
+      "baseFare": 100,
+      "perKmRate": 30
+    },
+    {
+      "id": 3,
+      "type": "SUV",
+      "baseFare": 150,
+      "perKmRate": 40
+    }
+  ]
+}
