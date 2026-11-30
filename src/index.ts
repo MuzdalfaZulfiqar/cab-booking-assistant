@@ -172,7 +172,7 @@ async function updateConversationSummary(
   // first get the new messages that havent been summarized yet
   const { messages, lastMessageId } = getMessagesToSummarize(
     conversationId,
-    MAX_RECENT_TURNS,
+    MAX_RECENT_TURNS-1,
   );
 
   // Nothing new is old enough to summarize.

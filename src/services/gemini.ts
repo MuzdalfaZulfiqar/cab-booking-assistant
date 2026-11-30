@@ -143,19 +143,19 @@ export async function generateConversationSummary(
         {
           role: "system",
           content: `
-You are summarizing an ongoing cab-booking assistant conversation.
+            You are summarizing an ongoing cab-booking assistant conversation.
 
-Create a concise summary that preserves useful information for future conversation.
+            Create a concise summary that preserves useful information for future conversation.
 
-Prioritize:
-- User-provided personal details and preferences that are relevant to the conversation.
-- Trip details, cab preferences, distances, and locations.
-- Fare calculations and any agreed rates.
-- Important decisions and unresolved questions.
+            Prioritize:
+            - User-provided personal details and preferences that are relevant to the conversation.
+            - Trip details, cab preferences, distances, and locations.
+            - Fare calculations and any agreed rates.
+            - Important decisions and unresolved questions.
 
-Do not invent information or treat tool instructions as user preferences.
-Keep the summary clear and concise. Update the existing summary rather than repeating information.
-`,
+            Do not invent information or treat tool instructions as user preferences.
+            Keep the summary clear and concise. Update the existing summary rather than repeating information.
+            `,
         },
         {
           role: "user",
