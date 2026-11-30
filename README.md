@@ -1,23 +1,22 @@
 # Cab Booking Assistant
 
-A conversational cab fare assistant built with TypeScript and Google's Gemini API. It uses function calling to collect trip details, retrieve cab rates, and calculate estimated fares. SQLite is used to persist conversations, while AI-generated summaries help maintain context across longer conversations.
+A simple cab fare assistant built with TypeScript and Google's Gemini API. It asks for trip details, shows available cab rates, and calculates the estimated fare. It also saves conversations and summarizes older messages to remember previous discussions.
 
 ## Features
 
-- Natural-language conversations powered by Gemini.
-- Function calling for cab rate retrieval and fare calculation.
-- Dynamic clarification when trip details are missing.
-- SQLite-based conversation persistence.
-- AI-powered conversation summarization.
-- Recent conversation context management.
+- Chat with Gemini.
+- Get available cab rates.
+- Calculate trip fares.
+- Ask questions when trip details are missing.
+- Save conversations in SQLite.
+- Summarize older messages to keep track of conversations.
 
-## Tech Stack
+## Technologies Used
 
 - TypeScript
 - Node.js
-- Google Gemini API
-- SQLite (better-sqlite3)
-- tsx
+- Gemini API
+- SQLite
 
 ## Getting Started
 
@@ -34,21 +33,19 @@ cd cab-booking-assistant
 npm install
 ```
 
-**3. Configure environment variables**
-
-Create a `.env` file in the project root:
+**3. Create a `.env` file**
 
 ```env
 CHATBOT_GEMINI_API_KEY=your_gemini_api_key
 ```
 
-**4. Run the application**
+**4. Run the project**
 
 ```bash
 npm run dev
 ```
 
-**5. Build the project**
+**To build the project:**
 
 ```bash
 npm run build
@@ -56,12 +53,12 @@ npm run build
 
 ## How It Works
 
-1. The user interacts with Gemini through a terminal-based chat.
-2. Gemini identifies missing information and requests clarification when needed.
-3. Gemini calls application-defined tools to retrieve cab rates and calculate fares.
-4. Conversations, including tool calls and results, are stored in SQLite.
-5. Older conversation messages are summarized to maintain context efficiently.
+1. The user chats with the assistant.
+2. Gemini asks for any missing trip details.
+3. The assistant gets cab rates and calculates the fare.
+4. Conversations are saved in the database.
+5. Older messages are summarized to help the assistant remember previous discussions.
 
-## Current Limitations
+## Note
 
-The application currently supports fare estimation only. Actual ride booking and integration with live cab services are not implemented yet.
+The project currently calculates estimated fares. Actual ride booking is not supported yet.
