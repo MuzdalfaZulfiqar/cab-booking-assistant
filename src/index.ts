@@ -168,11 +168,12 @@ async function askForClarification(toolCall: ToolCall): Promise<unknown> {
 
 async function updateConversationSummary(
   conversationId: number,
+  recentTurnsToKeep: number = MAX_RECENT_TURNS,
 ): Promise<void> {
   // first get the new messages that havent been summarized yet
   const { messages, lastMessageId } = getMessagesToSummarize(
     conversationId,
-    MAX_RECENT_TURNS-1,
+    recentTurnsToKeep,
   );
 
   // Nothing new is old enough to summarize.
@@ -241,9 +242,15 @@ async function main() {
     try {
       // pass the user imput to gemini and wait for its response
 
-      // now we are passing the last 10 msgs lets say
+      // Update the summary before sending the new message to Gemini.
+      try {
+        await updateConversationSummary(conversationId, MAX_RECENT_TURNS - 1);
+      } catch (error) {
+        console.error("Failed to update conversation summary:", error);
+      }
+
+      // Pass the updated summary and recent messages to Gemini.
       let response = await askGemini(
-        // pass the msgs array and the summary of this convo to buildcontect
         buildContext(messages, getConversationSummary(conversationId).summary),
       );
 
@@ -328,13 +335,6 @@ async function main() {
 
       // First, save the complete conversation turn.
       saveMessages(conversationId, completedTurn);
-
-      // Then update the summary if older messages are available.
-      try {
-        await updateConversationSummary(conversationId);
-      } catch (error) {
-        console.error("Failed to update conversation summary:", error);
-      }
 
       console.log("\nGemini:", response.content, "\n");
     } catch (error) {
