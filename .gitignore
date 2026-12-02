@@ -2,3 +2,4 @@ node_modules/
 dist/
 .env
 /chatbot.db
+logs/traces.jsonl

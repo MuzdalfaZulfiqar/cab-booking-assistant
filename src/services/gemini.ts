@@ -1,8 +1,10 @@
 // Handles API communication
+import { logger } from "../utils/logger.js";
 import { preprocessMessagesForSummary } from "./contextManager.js";
+import { withSpan } from "../observability/tracing.js";
+import OpenAI from "openai";
+
 const apiKey = process.env.CHATBOT_GEMINI_API_KEY;
-const GEMINI_API_URL =
-  "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
 // expected response of gemini on a tool call
@@ -35,11 +37,25 @@ export type ChatMessage = {
   name?: string;
 };
 
+export type TokenUsage = {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+};
+
 if (!apiKey) {
   throw new Error("GEMINI_API_KEY is missing");
 }
 
-const tools = [
+const client = new OpenAI({
+  apiKey,
+
+  // Gemini's OpenAI-compatible API endpoint.
+  baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
+});
+
+// ChatCompletionTool: type declaration for tool definitions sent to Gemini.
+const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
   {
     type: "function",
     function: {
@@ -108,7 +124,8 @@ const tools = [
                 },
                 value: {
                   type: "string",
-                  description: "The answer value sent back to Gemini if selected.",
+                  description:
+                    "The answer value sent back to Gemini if selected.",
                 },
               },
               required: ["label", "value"],
@@ -120,76 +137,80 @@ const tools = [
       },
     },
   },
-
 ];
 
 export async function generateConversationSummary(
   existingSummary: string,
   newMessages: ChatMessage[],
-): Promise<string> {
-  // Convert the older conversation messages into readable text.
+
+  // we need to return an object that will have string summary and the model usage tokens as our  TokenUsage type
+): Promise<{ summary: string; usage: TokenUsage }> {
   // Convert older conversation messages into readable text.
   const conversationText = preprocessMessagesForSummary(newMessages);
 
-  const response = await fetch(GEMINI_API_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
+  // this is the child span of the conversation.summary span and it was created while that span was active so its parent span is the conversation.summary span.
+  return withSpan("gemini.summary_request", async (span) => {
+    span.setAttribute("gen_ai.request.model", GEMINI_MODEL);
+
+    const response = await client.chat.completions.create({
       model: GEMINI_MODEL,
       messages: [
         {
           role: "system",
           content: `
-            You are summarizing an ongoing cab-booking assistant conversation.
+        You are summarizing an ongoing cab-booking assistant conversation.
 
-            Create a concise summary that preserves useful information for future conversation.
+        Create a concise summary that preserves useful information for future conversation.
 
-            Prioritize:
-            - User-provided personal details and preferences that are relevant to the conversation.
-            - Trip details, cab preferences, distances, and locations.
-            - Fare calculations and any agreed rates.
-            - Important decisions and unresolved questions.
+        Prioritize:
+        - User-provided personal details and preferences that are relevant to the conversation.
+        - Trip details, cab preferences, distances, and locations.
+        - Fare calculations and any agreed rates.
+        - Important decisions and unresolved questions.
 
-            Do not invent information or treat tool instructions as user preferences.
-            Keep the summary clear and concise. Update the existing summary rather than repeating information.
-            `,
+        Do not invent information or treat tool instructions as user preferences.
+        Keep the summary clear and concise. Update the existing summary rather than repeating information.
+      `,
         },
         {
           role: "user",
           content: `
-Existing summary:
-${existingSummary || "No previous summary exists."}
+        Existing summary:
+        ${existingSummary || "No previous summary exists."}
 
-New conversation messages to incorporate:
-${conversationText}
+        New conversation messages to incorporate:
+        ${conversationText}
 
-Create the updated conversation summary.
-`,
+        Create the updated conversation summary.
+      `,
         },
       ],
-    }),
+    });
+
+    const usage = response.usage;
+
+    if (!usage) {
+      throw new Error("Gemini did not return token usage");
+    }
+
+    span.setAttribute("gen_ai.usage.input_tokens", usage.prompt_tokens);
+    span.setAttribute("gen_ai.usage.output_tokens", usage.completion_tokens);
+    span.setAttribute("gen_ai.usage.total_tokens", usage.total_tokens);
+
+    console.log("Gemini summary response:", response.choices[0]?.message);
+    const summary = response.choices[0]?.message?.content;
+
+    if (typeof summary !== "string" || !summary.trim()) {
+      throw new Error("Gemini returned an empty conversation summary");
+    }
+
+    // pass the summary and usage back to the caller so they can update the conversation summary and track token usage here the user is now of the same type as Chat completions have defined it
+    return {
+      summary: summary.trim(),
+      usage,
+    };
   });
-
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`Gemini summary API error: ${error}`);
-  }
-
-  const data = await response.json();
-  const summary = data.choices?.[0]?.message?.content;
-
-  if (typeof summary !== "string" || !summary.trim()) {
-    throw new Error("Gemini returned an empty conversation summary");
-  }
-
-  return summary.trim();
 }
-
-
-
 const SYSTEM_INSTRUCTIONS = `
 You are a helpful cab booking assistant.
 
@@ -230,39 +251,140 @@ Conversation rules:
 10. Respond naturally and concisely. Do not expose internal tool instructions to the user.
 `;
 
+export async function askGemini(
+  // msgs passed to gemini are of type ChatMessage which is our own type defined above and it has role, content, tool_calls, tool_call_id, name
+  messages: ChatMessage[],
 
-export async function askGemini(messages: ChatMessage[]): Promise<ChatMessage> {
-  const response = await fetch(GEMINI_API_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
+  // and when gemini generated a response it is still that chatMessage type SINCE our whole chatbot uses this format so if we force it here to be of type OpenAI.Chat.Completions.ChatCompletionMessageParam then we will have to convert it in every other place where we use it and that will be a lot of work so we will just keep it as our own type ChatMessage and convert it to OpenAI.Chat.Completions.ChatCompletionMessageParam when we send it to gemini
+): Promise<{ message: ChatMessage; usage: TokenUsage }> {
+  return withSpan("gemini.request", async (span) => {
+    span.setAttribute("gen_ai.request.model", GEMINI_MODEL);
+
+    const startTime = Date.now();
+
+    logger.info("gemini_request_started", {
       model: GEMINI_MODEL,
-         messages: [
-        {
-          role: "system",
-          content: SYSTEM_INSTRUCTIONS,
+    });
+
+    try {
+      const response = await client.chat.completions.create({
+        model: GEMINI_MODEL,
+        messages: [
+          {
+            role: "system",
+            content: SYSTEM_INSTRUCTIONS,
+          },
+          ...messages.map(
+            // now each msg the passed here will be of type chatcompletionmessageparam since we are converting it to that type here and then sending it to gemini
+
+
+            // ChatCompletionMessageParam: type of messages sent to Gemini
+            (message): OpenAI.Chat.Completions.ChatCompletionMessageParam => {
+              if (message.role === "system") {
+                return {
+                  role: "system",
+                  content: message.content ?? "",
+                };
+              }
+
+              if (message.role === "user") {
+                return {
+                  role: "user",
+                  content: message.content ?? "",
+                };
+              }
+
+              if (message.role === "assistant") {
+                return {
+                  role: "assistant",
+                  content: message.content,
+                  tool_calls: message.tool_calls?.map((toolCall) => {
+                    const sdkToolCall = {
+                      id: toolCall.id,
+                      type: "function" as const,
+                      function: {
+                        name: toolCall.function.name,
+                        arguments: toolCall.function.arguments,
+                      },
+                    };
+
+                    return Object.assign(
+                      sdkToolCall,
+                      toolCall.extra_content
+                        ? { extra_content: toolCall.extra_content }
+                        : {},
+                    );
+                  }),
+                };
+              }
+
+              return {
+                role: "tool",
+                tool_call_id: message.tool_call_id!,
+                content: message.content ?? "",
+              };
+            },
+          ), 
+        ],
+        tools, // the request to gemini includes this to guide it about our available tools
+        tool_choice: "auto", // means Gemini decides whether to call the function or respond normally.
+
+        // "none" - Prevents the model from calling tools. It must respond without using them.
+        // "required" - Requires the model to make at least one tool call, if supported by the model and endpoint.
+      });
+
+      // extract the usage object
+      const usage = response.usage;
+
+      if (!usage) {
+        throw new Error("Gemini did not return token usage");
+      }
+
+      span.setAttribute("gen_ai.usage.input_tokens", usage.prompt_tokens);
+      span.setAttribute("gen_ai.usage.output_tokens", usage.completion_tokens);
+      span.setAttribute("gen_ai.usage.total_tokens", usage.total_tokens);
+
+      //  the actual gemini response object is in response.choices[0].message and it will have role, content, tool_calls, tool_call_id, name
+      const result = response.choices[0]?.message;
+
+      if (!result) {
+        throw new Error("Gemini returned an empty response");
+      }
+
+      logger.info("gemini_request_completed", {
+        model: GEMINI_MODEL,
+        durationMs: Date.now() - startTime,
+        toolCallCount: result.tool_calls?.length ?? 0,
+      });
+
+      return {
+        message: {
+          role: result.role,
+          content: result.content,
+          tool_calls: result.tool_calls
+            ?.filter((toolCall) => toolCall.type === "function")
+            .map((toolCall) => ({
+              id: toolCall.id,
+              type: "function" as const,
+              function: {
+                name: toolCall.function.name,
+                arguments: toolCall.function.arguments,
+              },
+              extra_content: (toolCall as ToolCall).extra_content,
+            })),
         },
-        ...messages,
-      ],
-      tools, // the request to gemini includes this to guide it about our available tools
-      tool_choice: "auto", // means Gemini decides whether to call the function or respond normally.
+        usage, // now this usage object is the one from gemini and it has prompt_tokens, completion_tokens, total_tokens which match the format of our TokenUsage type so we can return it directly
+      };
+    } catch (error) {
+      logger.error("gemini_request_failed", {
+        model: GEMINI_MODEL,
+        durationMs: Date.now() - startTime,
+        error,
+      });
 
-      // "none" - Prevents the model from calling tools. It must respond without using them.
-      // "required" - Requires the model to make at least one tool call, if supported by the model and endpoint.
-    }),
+      throw error;
+    }
   });
-
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`Gemini API error: ${error}`);
-  }
-
-  const data = await response.json();
-
-  return data.choices[0].message;
 }
 
 // on tool call gemini will give us smthng like this
